@@ -81,10 +81,12 @@ struct qcom_ubwc_cfg_data;
  * @instances: a list_head of all instances
  * @inst_fw_caps_dec: an array of supported instance capabilities by decoder
  * @inst_fw_caps_enc: an array of supported instance capabilities by encoder
+ * @secure_pdev: secure non-pixel DMA context for encoder ARP buffers
  */
 
 struct iris_core {
 	struct device				*dev;
+	struct platform_device			*secure_pdev;
 	void __iomem				*reg_base;
 	int					irq;
 	struct v4l2_device			v4l2_dev;

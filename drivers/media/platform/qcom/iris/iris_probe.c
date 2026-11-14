@@ -14,6 +14,7 @@
 
 #include "iris_core.h"
 #include "iris_ctrls.h"
+#include "iris_secure_memory.h"
 #include "iris_vidc.h"
 
 static int iris_init_icc(struct iris_core *core)
@@ -272,6 +273,10 @@ static int iris_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	ret = iris_secure_memory_init(core);
+	if (ret)
+		return ret;
+
 	iris_session_init_caps(core);
 
 	ret = v4l2_device_register(dev, &core->v4l2_dev);
@@ -282,7 +287,7 @@ static int iris_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_v4l2_unreg;
 
-	if (!core->iris_platform_data->no_encoder) {
+	if (!core->iris_platform_data->requires_secure_arp || core->secure_pdev) {
 		ret = iris_register_video_device(core, ENCODER);
 		if (ret)
 			goto err_vdev_unreg_dec;
@@ -409,6 +414,27 @@ static struct platform_driver qcom_iris_driver = {
 	},
 };
 
-module_platform_driver(qcom_iris_driver);
+static int __init iris_module_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&iris_secure_memory_driver);
+	if (ret)
+		return ret;
+
+	ret = platform_driver_register(&qcom_iris_driver);
+	if (ret)
+		platform_driver_unregister(&iris_secure_memory_driver);
+
+	return ret;
+}
+module_init(iris_module_init);
+
+static void __exit iris_module_exit(void)
+{
+	platform_driver_unregister(&qcom_iris_driver);
+	platform_driver_unregister(&iris_secure_memory_driver);
+}
+module_exit(iris_module_exit);
 MODULE_DESCRIPTION("Qualcomm iris video driver");
 MODULE_LICENSE("GPL");

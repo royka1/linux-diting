@@ -546,9 +546,13 @@ static int iris_hfi_gen2_handle_session_buffer(struct iris_inst *inst,
 static int iris_hfi_gen2_handle_session_drain(struct iris_inst *inst,
 					      struct iris_hfi_packet *pkt)
 {
+	bool legacy_ack = inst->domain == ENCODER &&
+		inst->core->iris_platform_data->enc_drain_no_success && !pkt->flags;
 	int ret = 0;
 
-	if (!(pkt->flags & HFI_FW_FLAGS_SUCCESS)) {
+	/* Iris2 acknowledges encoder drain with zero flags, as in the OEM driver. */
+	if (pkt->flags & (HFI_FW_FLAGS_SESSION_ERROR | HFI_FW_FLAGS_SYSTEM_ERROR) ||
+	    (!(pkt->flags & HFI_FW_FLAGS_SUCCESS) && !legacy_ack)) {
 		iris_inst_change_state(inst, IRIS_INST_ERROR);
 		return 0;
 	}

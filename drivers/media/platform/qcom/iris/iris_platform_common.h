@@ -325,8 +325,11 @@ struct iris_platform_data {
 	u32 tz_cp_config_data_size;
 	u32 num_vpp_pipe;
 	bool no_aon;
-	/* Do not register the encoder (encoding not working on this SoC) */
-	bool no_encoder;
+	/* Iris2 needs individual reconstruction buffers and secure ARP memory. */
+	bool enc_dpb_per_buffer;
+	bool requires_secure_arp;
+	/* Iris2 encoder DRAIN replies may omit HFI_FW_FLAGS_SUCCESS. */
+	bool enc_drain_no_success;
 	u32 max_session_count;
 	/* max number of macroblocks per frame supported */
 	u32 max_core_mbpf;

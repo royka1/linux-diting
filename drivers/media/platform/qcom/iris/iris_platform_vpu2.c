@@ -179,10 +179,12 @@ const struct iris_platform_data sm8450_data = {
 	.tz_cp_config_data_size = ARRAY_SIZE(tz_cp_config_vpu2),
 	.num_vpp_pipe = 4,
 	/*
-	 * The encoder hangs the firmware at the start of a session and the
-	 * next register access resets the SoC; keep it off until fixed.
+	 * The encoder needs its ARP buffers in the secure non-pixel context,
+	 * one reconstruction buffer per frame and the lenient DRAIN reply.
 	 */
-	.no_encoder = true,
+	.enc_dpb_per_buffer = true,
+	.requires_secure_arp = true,
+	.enc_drain_no_success = true,
 	.max_session_count = 16,
 	.max_core_mbpf = ((8192 * 4320) / 256) * 2,
 	.max_core_mbps = ((3840 * 2176) / 256) * 240,
