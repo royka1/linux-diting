@@ -16,6 +16,7 @@
 #include <linux/soc/qcom/pdr.h>
 #include <linux/soc/qcom/pmic_glink.h>
 #include <linux/math.h>
+#include <linux/overflow.h>
 #include <linux/units.h>
 
 #define BATTMGR_CHEMISTRY_LEN	4
@@ -539,6 +540,20 @@ out_unlock:
 	return ret;
 }
 
+static int qcom_battmgr_bat_charge_counter(struct qcom_battmgr *battmgr,
+					   union power_supply_propval *val)
+{
+	s32 counter = battmgr->info.charge_count;
+
+	/* Xiaomi reports the counter in mAh; the ABI wants uAh */
+	if (battmgr->bat_prop_constant_current &&
+	    check_mul_overflow(counter, MILLI, &counter))
+		return -ERANGE;
+
+	val->intval = counter;
+	return 0;
+}
+
 static int qcom_battmgr_bat_get_property(struct power_supply *psy,
 					 enum power_supply_property psp,
 					 union power_supply_propval *val)
@@ -549,6 +564,19 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
 
 	if (!battmgr->service_up)
 		return -EAGAIN;
+
+	/*
+	 * What the Xiaomi firmware answers for these is not a measurement in
+	 * the units of the ABI: POWER_NOW reads 10000000 whatever the current,
+	 * even at zero, and TIME_TO_EMPTY_AVG reads 65535 on a full battery.
+	 * With them absent, userspace takes the rate from VOLTAGE_NOW and
+	 * CURRENT_NOW.
+	 */
+	if (battmgr->bat_prop_constant_current &&
+	    (psp == POWER_SUPPLY_PROP_POWER_NOW ||
+	     psp == POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG ||
+	     psp == POWER_SUPPLY_PROP_TIME_TO_FULL_AVG))
+		return -ENODATA;
 
 	if (battmgr->variant == QCOM_BATTMGR_SC8280XP ||
 	    battmgr->variant == QCOM_BATTMGR_X1E80100)
@@ -616,8 +644,7 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
 		val->intval = battmgr->status.capacity;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
-		val->intval = battmgr->info.charge_count;
-		break;
+		return qcom_battmgr_bat_charge_counter(battmgr, val);
 	case POWER_SUPPLY_PROP_ENERGY_FULL_DESIGN:
 		if (unit != QCOM_BATTMGR_UNIT_mWh)
 			return -ENODATA;
