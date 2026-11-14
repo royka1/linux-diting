@@ -3314,6 +3314,12 @@
 			 */
 			status = "disabled";
 
+			secure-nonpixel {
+				compatible = "qcom,sm8450-iris-cp-nonpixel";
+				iommus = <&apps_smmu 0x2184 0x400>;
+				dma-coherent;
+			};
+
 			iris_opp_table: opp-table {
 				compatible = "operating-points-v2";
 

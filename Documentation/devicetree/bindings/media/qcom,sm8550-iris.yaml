@@ -89,6 +89,23 @@ properties:
   opp-table:
     type: object
 
+  secure-nonpixel:
+    type: object
+    description:
+      Iris2 secure non-pixel DMA context, used by encoder ARP scratch buffers
+      even when encoding non-secure video.
+    additionalProperties: false
+    properties:
+      compatible:
+        const: qcom,sm8450-iris-cp-nonpixel
+      iommus:
+        maxItems: 1
+      dma-coherent: true
+    required:
+      - compatible
+      - iommus
+      - dma-coherent
+
 required:
   - compatible
   - power-domain-names
@@ -100,6 +117,15 @@ required:
   - dma-coherent
 
 allOf:
+  - if:
+      properties:
+        compatible:
+          not:
+            contains:
+              const: qcom,sm8450-iris
+    then:
+      properties:
+        secure-nonpixel: false
   - if:
       properties:
         compatible:
