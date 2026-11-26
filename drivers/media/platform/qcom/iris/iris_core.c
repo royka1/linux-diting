@@ -4,6 +4,7 @@
  */
 
 #include <linux/pm_runtime.h>
+#include <linux/workqueue.h>
 
 #include "iris_core.h"
 #include "iris_firmware.h"
@@ -58,8 +59,15 @@ int iris_core_init(struct iris_core *core)
 		ret = 0;
 		goto exit;
 	} else if (core->state == IRIS_CORE_ERROR) {
+		/*
+		 * The core is still powered on. Only the error handler
+		 * clears this state, and it powers the core off first.
+		 */
+		if (!delayed_work_pending(&core->sys_error_handler))
+			schedule_delayed_work(&core->sys_error_handler,
+					      msecs_to_jiffies(10));
 		ret = -EINVAL;
-		goto error;
+		goto exit;
 	}
 
 	core->state = IRIS_CORE_INIT;
