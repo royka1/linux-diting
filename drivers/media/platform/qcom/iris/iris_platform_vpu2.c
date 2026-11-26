@@ -133,12 +133,30 @@ const struct iris_platform_data sm8250_data = {
 };
 
 /*
+ * Frame limits and cycle costs from the Waipio video driver that ships
+ * with SM8450 (msm_vidc_waipio.c).
+ */
+static struct platform_inst_caps platform_inst_cap_sm8450 = {
+	.min_frame_width = 96,
+	.max_frame_width = 8192,
+	.min_frame_height = 96,
+	.max_frame_height = 8192,
+	.max_mbpf = ((8192 * 4320) / 256) * 2,
+	.mb_cycles_vsp = 25,
+	.mb_cycles_vpp = 200,
+	.mb_cycles_fw = 326389,
+	.mb_cycles_fw_vpp = 44156,
+	.max_frame_rate = MAXIMUM_FPS,
+	.max_operating_rate = MAXIMUM_FPS,
+};
+
+/*
  * SM8450 and SM8475 have the IRIS2 (VPU 2.0) core of SM8250, but their
  * firmware speaks the Gen2 HFI.
  */
 const struct iris_platform_data sm8450_data = {
 	.firmware_desc = &iris_vpu20_p4_gen2_desc,
-	.vpu_ops = &iris_vpu2_ops,
+	.vpu_ops = &sm8450_vpu_ops,
 	.icc_tbl = iris_icc_info_vpu2,
 	.icc_tbl_size = ARRAY_SIZE(iris_icc_info_vpu2),
 	.clk_rst_tbl = sm8450_clk_reset_table,
@@ -156,7 +174,7 @@ const struct iris_platform_data sm8450_data = {
 	.dma_mask = 0xe0000000 - 1,
 	.inst_iris_fmts = iris_fmts_vpu2_dec,
 	.inst_iris_fmts_size = ARRAY_SIZE(iris_fmts_vpu2_dec),
-	.inst_caps = &platform_inst_cap_vpu2,
+	.inst_caps = &platform_inst_cap_sm8450,
 	.tz_cp_config_data = tz_cp_config_vpu2,
 	.tz_cp_config_data_size = ARRAY_SIZE(tz_cp_config_vpu2),
 	.num_vpp_pipe = 4,
@@ -166,6 +184,6 @@ const struct iris_platform_data sm8450_data = {
 	 */
 	.no_encoder = true,
 	.max_session_count = 16,
-	.max_core_mbpf = NUM_MBS_8K,
-	.max_core_mbps = ((7680 * 4320) / 256) * 60,
+	.max_core_mbpf = ((8192 * 4320) / 256) * 2,
+	.max_core_mbps = ((3840 * 2176) / 256) * 240,
 };
