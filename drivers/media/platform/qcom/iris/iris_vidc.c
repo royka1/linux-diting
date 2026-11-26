@@ -214,6 +214,7 @@ int iris_open(struct file *filp)
 	return 0;
 
 fail_inst_deinit:
+	v4l2_ctrl_handler_free(&inst->ctrl_handler);
 	kfree(inst->fmt_src);
 	kfree(inst->fmt_dst);
 fail_m2m_ctx_release:
