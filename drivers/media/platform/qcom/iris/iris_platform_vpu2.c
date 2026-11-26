@@ -186,6 +186,6 @@ const struct iris_platform_data sm8450_data = {
 	.requires_secure_arp = true,
 	.enc_drain_no_success = true,
 	.max_session_count = 16,
-	.max_core_mbpf = ((8192 * 4320) / 256) * 2,
+	.max_core_mbpf = ((3840 * 2176) / 256) * 4,
 	.max_core_mbps = ((3840 * 2176) / 256) * 240,
 };
