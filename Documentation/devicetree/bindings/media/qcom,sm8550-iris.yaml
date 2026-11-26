@@ -74,10 +74,7 @@ properties:
 
   reset-names:
     minItems: 1
-    items:
-      - const: bus
-      - const: xo
-      - const: core
+    maxItems: 3
 
   iommus:
     maxItems: 2
@@ -112,14 +109,36 @@ allOf:
       properties:
         resets:
           minItems: 3
+          maxItems: 3
         reset-names:
           minItems: 3
+          items:
+            - const: bus
+            - const: xo
+            - const: core
     else:
-      properties:
-        resets:
-          maxItems: 1
-        reset-names:
-          maxItems: 1
+      if:
+        properties:
+          compatible:
+            contains:
+              const: qcom,sm8450-iris
+      then:
+        properties:
+          resets:
+            minItems: 2
+            maxItems: 2
+          reset-names:
+            items:
+              - const: bus
+              - const: core
+      else:
+        properties:
+          resets:
+            maxItems: 1
+          reset-names:
+            maxItems: 1
+            items:
+              - const: bus
   - if:
       properties:
         compatible:

@@ -59,7 +59,7 @@ static const struct icc_info iris_icc_info_vpu2[] = {
 
 static const char * const iris_clk_reset_table_vpu2[] = { "bus", "core" };
 
-static const char * const sm8450_clk_reset_table[] = { "bus" };
+static const char * const sm8450_clk_reset_table[] = { "bus", "core" };
 
 static const char * const sm8450_opp_pd_table[] = { "mxc", "mmcx" };
 

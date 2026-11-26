@@ -3299,8 +3299,9 @@
 
 			memory-region = <&video_mem>;
 
-			resets = <&gcc GCC_VIDEO_AXI0_CLK_ARES>;
-			reset-names = "bus";
+			resets = <&gcc GCC_VIDEO_AXI0_CLK_ARES>,
+				 <&videocc CVP_VIDEO_CC_MVS0C_BCR>;
+			reset-names = "bus", "core";
 
 			iommus = <&apps_smmu 0x2180 0x400>,
 				 <&apps_smmu 0x2187 0x400>;
