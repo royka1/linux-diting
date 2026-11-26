@@ -296,8 +296,14 @@ void iris_vb2_buf_queue(struct vb2_buffer *vb2)
 
 	mutex_lock(&inst->lock);
 	if (inst->state == IRIS_INST_ERROR) {
-		ret = -EBUSY;
-		goto exit;
+		/*
+		 * vb2 hands the buffers over before it calls start_streaming(),
+		 * which fails on an instance in error: give them back as
+		 * queued, as start_streaming() does with the rest, not as
+		 * failed - vb2 warns about buffers left in its done list.
+		 */
+		v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_QUEUED);
+		goto unlock;
 	}
 
 	if (vbuf->field == V4L2_FIELD_ANY)
@@ -307,7 +313,7 @@ void iris_vb2_buf_queue(struct vb2_buffer *vb2)
 
 	if (!vb2->planes[0].bytesused && V4L2_TYPE_IS_OUTPUT(vb2->type)) {
 		ret = -EINVAL;
-		goto exit;
+		goto error;
 	}
 
 	if (!inst->last_buffer_dequeued && V4L2_TYPE_IS_CAPTURE(vb2->vb2_queue->type)) {
@@ -325,21 +331,29 @@ void iris_vb2_buf_queue(struct vb2_buffer *vb2)
 				v4l2_m2m_mark_stopped(m2m_ctx);
 			}
 			inst->last_buffer_dequeued = true;
-			goto exit;
+			goto unlock;
 		}
 	}
 
-	v4l2_m2m_buf_queue(m2m_ctx, vbuf);
-
+	/*
+	 * The session takes the buffer before it goes on the ready queue:
+	 * there it stays until the firmware returns it, and completing it
+	 * here after a failure would hand it to vb2 a second time when the
+	 * queue is flushed.
+	 */
 	if (inst->domain == DECODER)
 		ret = iris_vdec_qbuf(inst, vbuf);
 	else
 		ret = iris_venc_qbuf(inst, vbuf);
+	if (ret)
+		goto error;
 
-exit:
-	if (ret) {
-		iris_inst_change_state(inst, IRIS_INST_ERROR);
-		v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_ERROR);
-	}
+	v4l2_m2m_buf_queue(m2m_ctx, vbuf);
+	goto unlock;
+
+error:
+	iris_inst_change_state(inst, IRIS_INST_ERROR);
+	v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_ERROR);
+unlock:
 	mutex_unlock(&inst->lock);
 }
