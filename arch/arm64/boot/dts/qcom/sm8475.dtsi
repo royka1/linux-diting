@@ -65,8 +65,14 @@
  * MSIs from the endpoint never reach the GIC ITS on SM8475 (the vendor kernel
  * uses SPI-based MSI as well): ath11k's MHI boot times out. Use the
  * controller's own MSI interrupts.
+ *
+ * ASPM L0s stays off, as in the vendor device tree (qcom,no-l0s-supported):
+ * with it on, the link to the QCA6490 reports correctable errors (BadTLP,
+ * Timeout). The compatible selects the driver configuration without L0s.
  */
 &pcie0 {
+	compatible = "qcom,pcie-sm8475-pcie0";
+
 	/delete-property/ msi-map;
 	/delete-property/ msi-map-mask;
 };

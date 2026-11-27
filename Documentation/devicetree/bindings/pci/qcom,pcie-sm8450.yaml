@@ -19,6 +19,7 @@ properties:
     enum:
       - qcom,pcie-sm8450-pcie0
       - qcom,pcie-sm8450-pcie1
+      - qcom,pcie-sm8475-pcie0
 
   reg:
     minItems: 5
