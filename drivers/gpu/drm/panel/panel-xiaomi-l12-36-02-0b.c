@@ -20,6 +20,7 @@
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/property.h>
 #include <linux/regulator/consumer.h>
@@ -52,6 +53,8 @@ struct xiaomi_l12 {
 	struct regulator *vddio;
 	struct regulator *vddd;
 	struct regulator *vci;
+	struct mutex lock;	/* serialises backlight updates against (un)prepare */
+	bool prepared;
 };
 
 static inline struct xiaomi_l12 *to_xiaomi_l12(struct drm_panel *panel)
@@ -660,6 +663,10 @@ static int xiaomi_l12_prepare(struct drm_panel *panel)
 
 	msleep(28);
 
+	mutex_lock(&ctx->lock);
+	ctx->prepared = true;
+	mutex_unlock(&ctx->lock);
+
 	return 0;
 
 err_off:
@@ -673,6 +680,10 @@ static int xiaomi_l12_unprepare(struct drm_panel *panel)
 	struct xiaomi_l12 *ctx = to_xiaomi_l12(panel);
 	struct device *dev = &ctx->dsi->dev;
 	int ret;
+
+	mutex_lock(&ctx->lock);
+	ctx->prepared = false;
+	mutex_unlock(&ctx->lock);
 
 	ret = xiaomi_l12_off(ctx);
 	if (ret < 0)
@@ -718,12 +729,26 @@ static const struct drm_panel_funcs xiaomi_l12_panel_funcs = {
 static int xiaomi_l12_bl_update_status(struct backlight_device *bl)
 {
 	struct mipi_dsi_device *dsi = bl_get_data(bl);
+	struct xiaomi_l12 *ctx = mipi_dsi_get_drvdata(dsi);
 	u16 brightness = backlight_get_brightness(bl);
 	int ret;
+
+	/*
+	 * No DSI transfer while the panel is (being) unprepared: a brightness
+	 * write racing with the DSI host's post_disable leaves the link clocks
+	 * referenced and every later transfer times out. drm_panel_enable()
+	 * re-applies the brightness through backlight_enable().
+	 */
+	mutex_lock(&ctx->lock);
+	if (!ctx->prepared) {
+		mutex_unlock(&ctx->lock);
+		return 0;
+	}
 
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+	mutex_unlock(&ctx->lock);
 
 	return ret < 0 ? ret : 0;
 }
@@ -898,6 +923,7 @@ static int xiaomi_l12_probe(struct mipi_dsi_device *dsi)
 		dev_info(dev, "panel %s (from the device tree)\n", desc->name);
 	}
 	ctx->desc = desc;
+	mutex_init(&ctx->lock);
 
 	ctx->vddio = devm_regulator_get(dev, "vddio");
 	if (IS_ERR(ctx->vddio))
