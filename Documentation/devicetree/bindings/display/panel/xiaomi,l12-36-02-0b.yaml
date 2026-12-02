@@ -4,7 +4,13 @@
 $id: http://devicetree.org/schemas/display/panel/xiaomi,l12-36-02-0b.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Xiaomi 12T Pro "36 02 0b" 1220x2712 DSC command mode AMOLED panel
+title: Xiaomi 12T Pro "36 02 0b" and "42 02 0a" 1220x2712 DSC command mode AMOLED panels
+
+description:
+  The Xiaomi 12T Pro uses one of two panels that are wired identically and
+  differ only in their initialisation. The driver follows the panel named by
+  the bootloader on the kernel command line when present, so the compatible
+  only selects the default.
 
 maintainers:
   - Local Diting bring-up <ubuntu-diting@localhost>
@@ -14,7 +20,9 @@ allOf:
 
 properties:
   compatible:
-    const: xiaomi,l12-36-02-0b
+    enum:
+      - xiaomi,l12-36-02-0b
+      - xiaomi,l12-42-02-0a
 
   reg:
     maxItems: 1

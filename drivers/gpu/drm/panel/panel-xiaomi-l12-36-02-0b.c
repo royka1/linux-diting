@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Xiaomi 12T Pro (diting, project L12) panel "36 02 0b": 1220x2712 AMOLED,
- * Novatek DDIC, DSC 1.1 (10 bpc, 8 bpp), MIPI DSI command mode, 4 lanes.
+ * Xiaomi 12T Pro (diting, project L12) panels: 1220x2712 AMOLED, Novatek
+ * DDIC, DSC 1.1 (10 bpc, 8 bpp), MIPI DSI command mode, 4 lanes.
  *
- * Initialisation sequence generated with linux-mdss-dsi-panel-driver-generator
- * from the vendor device tree of a 22081212UG unit
- * (qcom,mdss_dsi_l12_36_02_0b_dsc_cmd); supplies, power sequence and
+ * The phone ships with one of two panels that are wired identically but
+ * need different initialisation: "36 02 0b" and "42 02 0a". The device tree
+ * cannot tell them apart; the bootloader detects the panel and names the
+ * vendor panel node on the kernel command line (msm_drm.dsi_display0=),
+ * which this driver follows when present.
+ *
+ * Initialisation sequences from the vendor device tree overlay
+ * (qcom,mdss_dsi_l12_36_02_0b_dsc_cmd, generated with
+ * linux-mdss-dsi-panel-driver-generator from a 22081212UG unit, and
+ * qcom,mdss_dsi_l12_42_02_0a_dsc_cmd); supplies, power sequence and
  * brightness handling follow the same vendor data. Local bring-up driver.
  */
 
@@ -14,7 +21,9 @@
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/property.h>
 #include <linux/regulator/consumer.h>
+#include <linux/string.h>
 
 #include <video/mipi_display.h>
 
@@ -31,8 +40,11 @@
 /* Vendor normal range; 2048..4095 is the high-brightness (HBM) range. */
 #define XIAOMI_L12_MAX_BRIGHTNESS	2047
 
+struct xiaomi_l12_desc;
+
 struct xiaomi_l12 {
 	struct drm_panel panel;
+	const struct xiaomi_l12_desc *desc;
 	struct mipi_dsi_device *dsi;
 	struct drm_dsc_config dsc;
 	struct drm_connector *connector;
@@ -47,7 +59,21 @@ static inline struct xiaomi_l12 *to_xiaomi_l12(struct drm_panel *panel)
 	return container_of_const(panel, struct xiaomi_l12, panel);
 }
 
-/* Vendor qcom,mdss-dsi-reset-sequence: high 11 ms, low 1 ms, high 20 ms */
+struct xiaomi_l12_mode;
+
+struct xiaomi_l12_desc {
+	const char *name;
+	const char *vendor_node;	/* bootloader msm_drm.dsi_display0 value */
+	int (*on)(struct xiaomi_l12 *ctx);
+	int (*set_rate)(struct xiaomi_l12 *ctx, const struct xiaomi_l12_mode *m);
+	void (*set_rc_params)(struct drm_dsc_config *dsc);
+	const struct xiaomi_l12_mode *modes;
+	unsigned int num_modes;
+	unsigned int reset_post_ms;	/* last high phase of the reset sequence */
+	unsigned int off_delay_ms;	/* after display off */
+};
+
+/* Vendor qcom,mdss-dsi-reset-sequence: high 11 ms, low 1 ms, high 20/11 ms */
 static void xiaomi_l12_reset(struct xiaomi_l12 *ctx)
 {
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
@@ -55,7 +81,7 @@ static void xiaomi_l12_reset(struct xiaomi_l12 *ctx)
 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 	usleep_range(1000, 2000);
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-	msleep(20);
+	msleep(ctx->desc->reset_post_ms);
 }
 
 /* Vendor dsi_panel_pwr_supply_L12: vddio, vddd, vci with these delays */
@@ -98,7 +124,7 @@ static void xiaomi_l12_power_off(struct xiaomi_l12 *ctx)
 	usleep_range(10000, 11000);
 }
 
-static int xiaomi_l12_on(struct xiaomi_l12 *ctx)
+static int xiaomi_l12_36_on(struct xiaomi_l12 *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 
@@ -301,11 +327,112 @@ static int xiaomi_l12_on(struct xiaomi_l12 *ctx)
 	return dsi_ctx.accum_err;
 }
 
+/* Vendor qcom,mdss-dsi-on-command of the 60 Hz timing */
+static int xiaomi_l12_42_on(struct xiaomi_l12 *ctx)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x06);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb5, 0x2c);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x0c);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb5, 0x2c);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x03);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0,
+				     0x0f, 0x00, 0x00, 0x0f, 0x00, 0x02, 0x0f,
+				     0x00, 0x00, 0x0f, 0x00, 0x00, 0x0f, 0x00,
+				     0x00, 0x0f, 0x00, 0x00, 0x0f, 0x00, 0x00,
+				     0x0f, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x0f,
+				     0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x05);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xd0, 0x00, 0x07, 0x10);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xe0, 0x00, 0x0a, 0x9e, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x06);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb1,
+				     0x32, 0x31, 0x0f, 0x32, 0x31);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb3, 0x0e);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb7,
+				     0x32, 0x31, 0x0f, 0x32, 0x31);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb9, 0x0e);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0xaa, 0x55, 0xa5, 0x80);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x1d);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf2, 0x05);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x1c);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc0, 0x03, 0x12, 0x11);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x03, 0x01);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x3b, 0x00, 0x14, 0x00, 0x14);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x90, 0x11);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x91,
+				     0xab, 0x28, 0x00, 0x0c, 0xc2, 0x00, 0x02,
+				     0x32, 0x01, 0x31, 0x00, 0x08, 0x08, 0xbb,
+				     0x07, 0x7b, 0x10, 0xf0);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x2c, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x51, 0x00, 0x00, 0x0f, 0xfe);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x53, 0x20);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x35, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x2a, 0x00, 0x00, 0x04, 0xc3);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x2b, 0x00, 0x00, 0x0a, 0x97);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x2f, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x5f, 0x01);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x09);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc0, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xcc, 0x30);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xce, 0x01);
+	mipi_dsi_msleep(&dsi_ctx, 20);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xcc, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x01);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc3,
+				     0x9b, 0x01, 0x94, 0xd0, 0x22, 0x02, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x07);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc0, 0x01);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x05);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbe, 0x88);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc1, 0xd8);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xff, 0xaa, 0x55, 0xa5, 0x80);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x61);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf3, 0x80);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x04);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x0d);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xca, 0x05);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0,
+				     0x55, 0xaa, 0x52, 0x08, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb2, 0x98);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x6f, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb2, 0x0a, 0x0a);
+	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
+	mipi_dsi_msleep(&dsi_ctx, 120);
+	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
+
+	return dsi_ctx.accum_err;
+}
+
 static int xiaomi_l12_off(struct xiaomi_l12 *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 
 	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
+	if (ctx->desc->off_delay_ms)
+		mipi_dsi_msleep(&dsi_ctx, ctx->desc->off_delay_ms);
 	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
 	mipi_dsi_msleep(&dsi_ctx, 100);
 
@@ -318,13 +445,14 @@ static int xiaomi_l12_off(struct xiaomi_l12 *ctx)
  * lane for all refresh rates (qcom,mdss-dsi-panel-clockrate, frame transfer
  * in 7.3 ms). The msm host derives the link rate from the mode clock with
  * the DSC-compressed width (1220 * 8 / 30 = 326 pixels per line), so the
- * front porch of each mode is sized to land at that rate.
+ * front porch of each mode is sized to land at that rate. Both panels have
+ * the same vertical total; only the split between the porches differs.
  */
 #define XIAOMI_L12_VTOTAL	(2712 + 24 + 4 + 16)
 #define XIAOMI_L12_PCLK		146666667	/* 1.1 Gbit/s * 4 lanes / 30 bpp */
 #define XIAOMI_L12_HFP(fps)	(XIAOMI_L12_PCLK / (XIAOMI_L12_VTOTAL * (fps)) - \
 				 326 - 16 - 86)
-#define XIAOMI_L12_MODE(fps, preferred) {					\
+#define XIAOMI_L12_MODE(fps, preferred, vfp) {					\
 	.clock = (1220 + XIAOMI_L12_HFP(fps) + 16 + 86) *			\
 		 XIAOMI_L12_VTOTAL * (fps) / 1000,				\
 	.hdisplay = 1220,							\
@@ -332,8 +460,8 @@ static int xiaomi_l12_off(struct xiaomi_l12 *ctx)
 	.hsync_end = 1220 + XIAOMI_L12_HFP(fps) + 16,				\
 	.htotal = 1220 + XIAOMI_L12_HFP(fps) + 16 + 86,				\
 	.vdisplay = 2712,							\
-	.vsync_start = 2712 + 24,						\
-	.vsync_end = 2712 + 24 + 4,						\
+	.vsync_start = 2712 + (vfp),						\
+	.vsync_end = 2712 + (vfp) + 4,						\
 	.vtotal = XIAOMI_L12_VTOTAL,						\
 	.width_mm = 70,								\
 	.height_mm = 155,							\
@@ -343,35 +471,64 @@ static int xiaomi_l12_off(struct xiaomi_l12 *ctx)
 /* Vendor qcom,mdss-dsi-timing-switch-command per refresh rate */
 struct xiaomi_l12_mode {
 	struct drm_display_mode mode;
+	/* 36 02 0b */
 	u8 rate[2];		/* 0x2f: frame rate select */
 	u8 e2_0[5];		/* 0xe2 */
 	u8 e2_12[3];		/* 0xe2 at offset 0x12 */
 	u8 ea_0[9];		/* 0xea */
 	u8 ea_17[4];		/* 0xea at offset 0x17 */
+	/* 42 02 0a */
+	u8 rate_sel[2];		/* 0x2f: frame rate select */
+	u8 c0_offset[2];	/* 0x6f before 0xc0 on page 0 */
+	u8 c0[2];		/* 0xc0 */
+	u8 settle_ms;		/* wait after 0xce on page 2 */
 };
 
-static const struct xiaomi_l12_mode xiaomi_l12_modes[] = {
+static const struct xiaomi_l12_mode xiaomi_l12_36_modes[] = {
 	{
-		.mode = XIAOMI_L12_MODE(60, DRM_MODE_TYPE_PREFERRED),
+		.mode = XIAOMI_L12_MODE(60, DRM_MODE_TYPE_PREFERRED, 24),
 		.rate = { 0x2f, 0x00 },
 		.e2_0 = { 0xe2, 0x88, 0xe0, 0xcc, 0x0c },
 		.e2_12 = { 0xe2, 0x86, 0x01 },
 		.ea_0 = { 0xea, 0x02, 0x00, 0xe0, 0x00, 0xe0, 0x70, 0x00, 0x70 },
 		.ea_17 = { 0xea, 0x80, 0x00, 0x80 },
 	}, {
-		.mode = XIAOMI_L12_MODE(90, 0),
+		.mode = XIAOMI_L12_MODE(90, 0, 24),
 		.rate = { 0x2f, 0x01 },
 		.e2_0 = { 0xe2, 0x42, 0xee, 0x04, 0x20 },
 		.e2_12 = { 0xe2, 0xfd, 0x03 },
 		.ea_0 = { 0xea, 0x02, 0x00, 0xb8, 0x00, 0xb8, 0x58, 0x00, 0x58 },
 		.ea_17 = { 0xea, 0x48, 0x00, 0x48 },
 	}, {
-		.mode = XIAOMI_L12_MODE(120, 0),
+		.mode = XIAOMI_L12_MODE(120, 0, 24),
 		.rate = { 0x2f, 0x02 },
 		.e2_0 = { 0xe2, 0xd6, 0x4e, 0x84, 0x88 },
 		.e2_12 = { 0xe2, 0xfd, 0x03 },
 		.ea_0 = { 0xea, 0x02, 0x00, 0xe0, 0x00, 0xe0, 0x80, 0x00, 0x80 },
 		.ea_17 = { 0xea, 0x38, 0x00, 0x38 },
+	},
+};
+
+/* Vertical porches 20/20 instead of 24/16 */
+static const struct xiaomi_l12_mode xiaomi_l12_42_modes[] = {
+	{
+		.mode = XIAOMI_L12_MODE(60, DRM_MODE_TYPE_PREFERRED, 20),
+		.rate_sel = { 0x2f, 0x02 },
+		.c0_offset = { 0x6f, 0x09 },
+		.c0 = { 0xc0, 0x00 },
+		.settle_ms = 20,
+	}, {
+		.mode = XIAOMI_L12_MODE(90, 0, 20),
+		.rate_sel = { 0x2f, 0x04 },
+		.c0_offset = { 0x6f, 0x0b },
+		.c0 = { 0xc0, 0x20 },
+		.settle_ms = 13,
+	}, {
+		.mode = XIAOMI_L12_MODE(120, 0, 20),
+		.rate_sel = { 0x2f, 0x03 },
+		.c0_offset = { 0x6f, 0x0a },
+		.c0 = { 0xc0, 0x20 },
+		.settle_ms = 10,
 	},
 };
 
@@ -381,20 +538,22 @@ static const struct xiaomi_l12_mode *xiaomi_l12_current_mode(struct xiaomi_l12 *
 	struct drm_crtc_state *crtc_state;
 	int i;
 
+	const struct xiaomi_l12_desc *desc = ctx->desc;
+
 	if (!connector || !connector->state || !connector->state->crtc)
-		return &xiaomi_l12_modes[0];
+		return &desc->modes[0];
 
 	crtc_state = connector->state->crtc->state;
-	for (i = 0; i < ARRAY_SIZE(xiaomi_l12_modes); i++)
-		if (drm_mode_match(&crtc_state->mode, &xiaomi_l12_modes[i].mode,
+	for (i = 0; i < desc->num_modes; i++)
+		if (drm_mode_match(&crtc_state->mode, &desc->modes[i].mode,
 				   DRM_MODE_MATCH_TIMINGS | DRM_MODE_MATCH_CLOCK))
-			return &xiaomi_l12_modes[i];
+			return &desc->modes[i];
 
-	return &xiaomi_l12_modes[0];
+	return &desc->modes[0];
 }
 
-static int xiaomi_l12_set_rate(struct xiaomi_l12 *ctx,
-			       const struct xiaomi_l12_mode *m)
+static int xiaomi_l12_36_set_rate(struct xiaomi_l12 *ctx,
+				  const struct xiaomi_l12_mode *m)
 {
 	struct mipi_dsi_multi_context dsi_ctx_ = { .dsi = ctx->dsi };
 	struct mipi_dsi_multi_context *dsi_ctx = &dsi_ctx_;
@@ -414,6 +573,26 @@ static int xiaomi_l12_set_rate(struct xiaomi_l12 *ctx,
 	return dsi_ctx->accum_err;
 }
 
+static int xiaomi_l12_42_set_rate(struct xiaomi_l12 *ctx,
+				  const struct xiaomi_l12_mode *m)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, m->rate_sel, sizeof(m->rate_sel));
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x00);
+	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, m->c0_offset, sizeof(m->c0_offset));
+	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, m->c0, sizeof(m->c0));
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x02);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xcc, 0x30);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xce, 0x01);
+	mipi_dsi_msleep(&dsi_ctx, m->settle_ms);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xcc, 0x00);
+	/* back to the standard command page */
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x00);
+
+	return dsi_ctx.accum_err;
+}
+
 static int xiaomi_l12_prepare(struct drm_panel *panel)
 {
 	struct xiaomi_l12 *ctx = to_xiaomi_l12(panel);
@@ -430,7 +609,7 @@ static int xiaomi_l12_prepare(struct drm_panel *panel)
 
 	xiaomi_l12_reset(ctx);
 
-	ret = xiaomi_l12_on(ctx);
+	ret = ctx->desc->on(ctx);
 	if (ret < 0) {
 		dev_err(dev, "failed to initialize panel: %d\n", ret);
 		goto err_off;
@@ -452,8 +631,8 @@ static int xiaomi_l12_prepare(struct drm_panel *panel)
 
 	/* on() sets up 60 Hz; switch like the vendor driver does at runtime */
 	mode = xiaomi_l12_current_mode(ctx);
-	if (mode != &xiaomi_l12_modes[0]) {
-		ret = xiaomi_l12_set_rate(ctx, mode);
+	if (mode != &ctx->desc->modes[0]) {
+		ret = ctx->desc->set_rate(ctx, mode);
 		if (ret < 0) {
 			dev_err(dev, "failed to set refresh rate: %d\n", ret);
 			goto err_off;
@@ -486,28 +665,28 @@ static int xiaomi_l12_unprepare(struct drm_panel *panel)
 	return 0;
 }
 
-/* First vendor timing (60 Hz); 90/120 Hz modes are not described yet. */
 static int xiaomi_l12_get_modes(struct drm_panel *panel,
 				struct drm_connector *connector)
 {
 	struct xiaomi_l12 *ctx = to_xiaomi_l12(panel);
+	const struct xiaomi_l12_desc *desc = ctx->desc;
 	struct drm_display_mode *mode;
 	int i;
 
 	ctx->connector = connector;
 
-	for (i = 0; i < ARRAY_SIZE(xiaomi_l12_modes); i++) {
-		mode = drm_mode_duplicate(connector->dev, &xiaomi_l12_modes[i].mode);
+	for (i = 0; i < desc->num_modes; i++) {
+		mode = drm_mode_duplicate(connector->dev, &desc->modes[i].mode);
 		if (!mode)
 			return -ENOMEM;
 		drm_mode_set_name(mode);
 		drm_mode_probed_add(connector, mode);
 	}
 
-	connector->display_info.width_mm = xiaomi_l12_modes[0].mode.width_mm;
-	connector->display_info.height_mm = xiaomi_l12_modes[0].mode.height_mm;
+	connector->display_info.width_mm = desc->modes[0].mode.width_mm;
+	connector->display_info.height_mm = desc->modes[0].mode.height_mm;
 
-	return ARRAY_SIZE(xiaomi_l12_modes);
+	return desc->num_modes;
 }
 
 static const struct drm_panel_funcs xiaomi_l12_panel_funcs = {
@@ -548,6 +727,27 @@ xiaomi_l12_create_backlight(struct mipi_dsi_device *dsi)
 					      &xiaomi_l12_bl_ops, &props);
 }
 
+static void xiaomi_l12_set_rc_tables(struct drm_dsc_config *dsc,
+				     const u8 *min_qp, const u8 *max_qp,
+				     const s8 *bpg_offset)
+{
+	int i;
+
+	for (i = 0; i < DSC_NUM_BUF_RANGES; i++) {
+		dsc->rc_range_params[i].range_min_qp = min_qp[i];
+		dsc->rc_range_params[i].range_max_qp = max_qp[i];
+		/* 6-bit two's complement, as in the PPS */
+		dsc->rc_range_params[i].range_bpg_offset =
+			bpg_offset[i] & DSC_RANGE_BPG_OFFSET_MASK;
+	}
+	dsc->initial_offset = 6144;
+	dsc->initial_xmit_delay = 512;
+	dsc->flatness_min_qp = 7;
+	dsc->flatness_max_qp = 16;
+	dsc->rc_quant_incr_limit0 = 15;
+	dsc->rc_quant_incr_limit1 = 15;
+}
+
 /*
  * The DDIC decodes with fixed Novatek-tuned rate control parameters (vendor
  * sde_dsc_helper.c: DSC 1.1 SCR, 10 bpc / 8 bpp, "nvt" min/max QP and BPG
@@ -555,7 +755,7 @@ xiaomi_l12_create_backlight(struct mipi_dsi_device *dsi)
  * vendor 0x91 command is derived from the same values. The host encoder has
  * to use them as well.
  */
-static void xiaomi_l12_set_rc_params(struct drm_dsc_config *dsc)
+static void xiaomi_l12_36_set_rc_params(struct drm_dsc_config *dsc)
 {
 	static const u8 min_qp[DSC_NUM_BUF_RANGES] = {
 		0, 4, 5, 5, 7, 7, 7, 7, 7, 8, 9, 9, 9, 12, 16
@@ -566,27 +766,101 @@ static void xiaomi_l12_set_rc_params(struct drm_dsc_config *dsc)
 	static const s8 bpg_offset[DSC_NUM_BUF_RANGES] = {
 		2, 0, 0, -2, -4, -6, -8, -8, -8, -10, -10, -10, -12, -12, -12
 	};
+
+	xiaomi_l12_set_rc_tables(dsc, min_qp, max_qp, bpg_offset);
+	dsc->first_line_bpg_offset = 13;
+}
+
+/*
+ * Vendor sde_dsc_helper.c for this panel: DSC 1.1 without SCR
+ * (qcom,mdss-dsc-scr-version 0), 10 bpc / 8 bpp, standard min QP and BPG
+ * tables with the "nvt" max QP table, first_line_bpg_offset 12. The
+ * first_line_bpg_offset and the derived nfl_bpg_offset (2235) match the
+ * vendor 0x91 command of this panel.
+ */
+static void xiaomi_l12_42_set_rc_params(struct drm_dsc_config *dsc)
+{
+	static const u8 min_qp[DSC_NUM_BUF_RANGES] = {
+		0, 4, 5, 5, 7, 7, 7, 7, 7, 7, 9, 9, 9, 11, 17
+	};
+	static const u8 max_qp[DSC_NUM_BUF_RANGES] = {
+		8, 8, 9, 10, 11, 11, 11, 12, 13, 14, 15, 16, 17, 17, 19
+	};
+	static const s8 bpg_offset[DSC_NUM_BUF_RANGES] = {
+		2, 0, 0, -2, -4, -6, -8, -8, -8, -10, -10, -12, -12, -12, -12
+	};
+
+	xiaomi_l12_set_rc_tables(dsc, min_qp, max_qp, bpg_offset);
+	dsc->first_line_bpg_offset = 12;
+}
+
+static const struct xiaomi_l12_desc xiaomi_l12_36_02_0b_desc = {
+	.name = "36 02 0b",
+	.vendor_node = "qcom,mdss_dsi_l12_36_02_0b_dsc_cmd",
+	.on = xiaomi_l12_36_on,
+	.set_rate = xiaomi_l12_36_set_rate,
+	.set_rc_params = xiaomi_l12_36_set_rc_params,
+	.modes = xiaomi_l12_36_modes,
+	.num_modes = ARRAY_SIZE(xiaomi_l12_36_modes),
+	.reset_post_ms = 20,
+};
+
+static const struct xiaomi_l12_desc xiaomi_l12_42_02_0a_desc = {
+	.name = "42 02 0a",
+	.vendor_node = "qcom,mdss_dsi_l12_42_02_0a_dsc_cmd",
+	.on = xiaomi_l12_42_on,
+	.set_rate = xiaomi_l12_42_set_rate,
+	.set_rc_params = xiaomi_l12_42_set_rc_params,
+	.modes = xiaomi_l12_42_modes,
+	.num_modes = ARRAY_SIZE(xiaomi_l12_42_modes),
+	.reset_post_ms = 11,
+	.off_delay_ms = 20,
+};
+
+static const struct xiaomi_l12_desc *const xiaomi_l12_descs[] = {
+	&xiaomi_l12_36_02_0b_desc,
+	&xiaomi_l12_42_02_0a_desc,
+};
+
+/*
+ * The bootloader appends msm_drm.dsi_display0=<vendor panel node>:<config>
+ * to the command line it writes into /chosen/bootargs. Return the panel it
+ * names, or NULL.
+ */
+static const struct xiaomi_l12_desc *xiaomi_l12_bootloader_desc(void)
+{
+	static const char key[] = "msm_drm.dsi_display0=";
+	const char *args, *p;
 	int i;
 
-	for (i = 0; i < DSC_NUM_BUF_RANGES; i++) {
-		dsc->rc_range_params[i].range_min_qp = min_qp[i];
-		dsc->rc_range_params[i].range_max_qp = max_qp[i];
-		/* 6-bit two's complement, as in the PPS */
-		dsc->rc_range_params[i].range_bpg_offset =
-			bpg_offset[i] & DSC_RANGE_BPG_OFFSET_MASK;
+	if (!of_chosen || of_property_read_string(of_chosen, "bootargs", &args))
+		return NULL;
+
+	for (p = strstr(args, key); p; p = strstr(p, key)) {
+		/* only at the start of a parameter */
+		if (p != args && p[-1] != ' ') {
+			p += sizeof(key) - 1;
+			continue;
+		}
+		p += sizeof(key) - 1;
+
+		for (i = 0; i < ARRAY_SIZE(xiaomi_l12_descs); i++) {
+			const char *node = xiaomi_l12_descs[i]->vendor_node;
+			size_t len = strlen(node);
+
+			if (!strncmp(p, node, len) &&
+			    (p[len] == ':' || p[len] == ' ' || !p[len]))
+				return xiaomi_l12_descs[i];
+		}
 	}
-	dsc->first_line_bpg_offset = 13;
-	dsc->initial_offset = 6144;
-	dsc->initial_xmit_delay = 512;
-	dsc->flatness_min_qp = 7;
-	dsc->flatness_max_qp = 16;
-	dsc->rc_quant_incr_limit0 = 15;
-	dsc->rc_quant_incr_limit1 = 15;
+
+	return NULL;
 }
 
 static int xiaomi_l12_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
+	const struct xiaomi_l12_desc *desc;
 	struct xiaomi_l12 *ctx;
 	int ret;
 
@@ -595,6 +869,15 @@ static int xiaomi_l12_probe(struct mipi_dsi_device *dsi)
 				   DRM_MODE_CONNECTOR_DSI);
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
+
+	desc = xiaomi_l12_bootloader_desc();
+	if (desc) {
+		dev_info(dev, "panel %s (named by the bootloader)\n", desc->name);
+	} else {
+		desc = device_get_match_data(dev);
+		dev_info(dev, "panel %s (from the device tree)\n", desc->name);
+	}
+	ctx->desc = desc;
 
 	ctx->vddio = devm_regulator_get(dev, "vddio");
 	if (IS_ERR(ctx->vddio))
@@ -640,13 +923,14 @@ static int xiaomi_l12_probe(struct mipi_dsi_device *dsi)
 	ctx->dsc.bits_per_component = 10;
 	ctx->dsc.bits_per_pixel = 8 << 4; /* 4 fractional bits */
 	ctx->dsc.block_pred_enable = true;
-	xiaomi_l12_set_rc_params(&ctx->dsc);
+	desc->set_rc_params(&ctx->dsc);
 
 	return devm_mipi_dsi_attach(dev, dsi);
 }
 
 static const struct of_device_id xiaomi_l12_of_match[] = {
-	{ .compatible = "xiaomi,l12-36-02-0b" },
+	{ .compatible = "xiaomi,l12-36-02-0b", .data = &xiaomi_l12_36_02_0b_desc },
+	{ .compatible = "xiaomi,l12-42-02-0a", .data = &xiaomi_l12_42_02_0a_desc },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, xiaomi_l12_of_match);
@@ -660,5 +944,5 @@ static struct mipi_dsi_driver xiaomi_l12_driver = {
 };
 module_mipi_dsi_driver(xiaomi_l12_driver);
 
-MODULE_DESCRIPTION("DRM driver for the Xiaomi 12T Pro 36 02 0b DSC command mode panel");
+MODULE_DESCRIPTION("DRM driver for the Xiaomi 12T Pro 36 02 0b / 42 02 0a DSC command mode panels");
 MODULE_LICENSE("GPL");
