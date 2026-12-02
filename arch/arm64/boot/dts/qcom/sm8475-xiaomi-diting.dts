@@ -960,15 +960,23 @@
 &spi4 {
 	status = "okay";
 
+	/*
+	 * Two touch controllers ship on the same pins: ST FTM5 (with the
+	 * 36 02 0b panel) and Goodix GT9916 "BerlinD" (seen with 42 02 0a);
+	 * the vendor driver picks by GPIO 119. Both drivers match this node;
+	 * the one that finds its chip binds, the other fails its ID check.
+	 * Local deviation: the bindings do not allow this compatible pair.
+	 */
 	touchscreen@0 {
-		compatible = "st,ftm5-spi";
+		compatible = "st,ftm5-spi", "goodix,gt9916";
 		reg = <0>;
 		spi-max-frequency = <12000000>;
 
 		interrupts-extended = <&tlmm 21 IRQ_TYPE_LEVEL_LOW>;
 		reset-gpios = <&tlmm 20 GPIO_ACTIVE_LOW>;
 
-		vdd-supply = <&vreg_l2c_1p8>;
+		vdd-supply = <&vreg_l2c_1p8>;	/* FTM5 */
+		vddio-supply = <&vreg_l2c_1p8>;	/* GT9916 */
 		avdd-supply = <&ts_avdd>;
 
 		/* 10x the panel resolution ("super resolution" firmware) */
