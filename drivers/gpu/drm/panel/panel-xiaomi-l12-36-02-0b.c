@@ -71,7 +71,24 @@ struct xiaomi_l12_desc {
 	unsigned int num_modes;
 	unsigned int reset_post_ms;	/* last high phase of the reset sequence */
 	unsigned int off_delay_ms;	/* after display off */
+	/* qcom,mdss-dsc-slice-per-pkt 2: both slices of a line in one packet */
+	bool dsc_all_slices_in_pkt;
 };
+
+/*
+ * Bring-up overrides for a panel that cannot be tested here. They apply
+ * when the module loads, so a file in /etc/modprobe.d and a reboot are
+ * enough to try them.
+ */
+static int dsc_slices_per_pkt;
+module_param(dsc_slices_per_pkt, int, 0444);
+MODULE_PARM_DESC(dsc_slices_per_pkt,
+		 "DSC slices per DSI packet: 0 = panel default, 1 or 2");
+
+static bool send_pps = true;
+module_param(send_pps, bool, 0444);
+MODULE_PARM_DESC(send_pps,
+		 "Send the standard DSC PPS after the vendor DSC setup");
 
 /* Vendor qcom,mdss-dsi-reset-sequence: high 11 ms, low 1 ms, high 20/11 ms */
 static void xiaomi_l12_reset(struct xiaomi_l12 *ctx)
@@ -615,12 +632,14 @@ static int xiaomi_l12_prepare(struct drm_panel *panel)
 		goto err_off;
 	}
 
-	drm_dsc_pps_payload_pack(&pps, &ctx->dsc);
+	if (send_pps) {
+		drm_dsc_pps_payload_pack(&pps, &ctx->dsc);
 
-	ret = mipi_dsi_picture_parameter_set(ctx->dsi, &pps);
-	if (ret < 0) {
-		dev_err(dev, "failed to transmit PPS: %d\n", ret);
-		goto err_off;
+		ret = mipi_dsi_picture_parameter_set(ctx->dsi, &pps);
+		if (ret < 0) {
+			dev_err(dev, "failed to transmit PPS: %d\n", ret);
+			goto err_off;
+		}
 	}
 
 	ret = mipi_dsi_compression_mode(ctx->dsi, true);
@@ -815,6 +834,7 @@ static const struct xiaomi_l12_desc xiaomi_l12_42_02_0a_desc = {
 	.num_modes = ARRAY_SIZE(xiaomi_l12_42_modes),
 	.reset_post_ms = 11,
 	.off_delay_ms = 20,
+	.dsc_all_slices_in_pkt = true,
 };
 
 static const struct xiaomi_l12_desc *const xiaomi_l12_descs[] = {
@@ -901,6 +921,12 @@ static int xiaomi_l12_probe(struct mipi_dsi_device *dsi)
 	dsi->format = MIPI_DSI_FMT_RGB101010;
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO_BURST |
 			  MIPI_DSI_CLOCK_NON_CONTINUOUS | MIPI_DSI_MODE_LPM;
+	if (dsc_slices_per_pkt == 2 ||
+	    (dsc_slices_per_pkt != 1 && desc->dsc_all_slices_in_pkt))
+		dsi->mode_flags |= MIPI_DSI_MODE_DSC_ALL_SLICES_IN_PKT;
+	dev_info(dev, "DSC: %d slice(s) per packet, standard PPS %s\n",
+		 dsi->mode_flags & MIPI_DSI_MODE_DSC_ALL_SLICES_IN_PKT ? 2 : 1,
+		 send_pps ? "on" : "off");
 
 	ctx->panel.prepare_prev_first = true;
 
